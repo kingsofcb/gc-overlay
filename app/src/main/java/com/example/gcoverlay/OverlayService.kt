@@ -36,17 +36,106 @@ class OverlayService : Service() {
     private val elevations = listOf(0, 5, 10, 15, 20, 25, 30, -20, -15, -10, -5)
     private var elevIndex = 0
 
-    // Standard distance ratios (Min / Max distance fraction of the club)
-    private data class ClubType(val label: String, val midRatio: Double, val minRatio: Double)
-    private val clubTypes = listOf(
-        ClubType("Driver (75%)", 0.875, 0.75),
-        ClubType("Wood (75%)", 0.875, 0.75),
-        ClubType("LI (75%)", 0.875, 0.75),
-        ClubType("SI (50%)", 0.75, 0.50),
-        ClubType("Wedge (25%)", 0.625, 0.25),
-        ClubType("Rough/Sand (25%)", 0.625, 0.25)
+    private val ballPowers = listOf("P0", "P1", "P2", "P3", "P4")
+    private var powerIndex = 0
+
+    // Exact Wind-Per-Ring (Max, Mid, Min) from your uploaded WindChart PDFs (P0..P4)
+    private data class WprTriple(val max: Double, val mid: Double, val min: Double)
+    private data class ClubChart(val name: String, val byPower: List<WprTriple>)
+
+    private val myClubs = listOf(
+        ClubChart(
+            "EM 7", listOf(
+                WprTriple(2.15, 2.43, 2.80), // P0
+                WprTriple(2.09, 2.36, 2.72), // P1
+                WprTriple(2.05, 2.32, 2.67), // P2
+                WprTriple(2.01, 2.28, 2.62), // P3
+                WprTriple(1.96, 2.21, 2.55)  // P4
+            )
+        ),
+        ClubChart(
+            "Rock 6", listOf(
+                WprTriple(1.19, 1.32, 1.49),
+                WprTriple(1.15, 1.29, 1.45),
+                WprTriple(1.13, 1.26, 1.42),
+                WprTriple(1.11, 1.24, 1.40),
+                WprTriple(1.08, 1.20, 1.36)
+            )
+        ),
+        ClubChart(
+            "Sniper 9", listOf(
+                WprTriple(1.06, 1.18, 1.33),
+                WprTriple(1.03, 1.15, 1.29),
+                WprTriple(1.01, 1.12, 1.27),
+                WprTriple(0.99, 1.10, 1.25),
+                WprTriple(0.96, 1.07, 1.21)
+            )
+        ),
+        ClubChart(
+            "Guardian 7", listOf(
+                WprTriple(1.23, 1.39, 1.60),
+                WprTriple(1.20, 1.35, 1.55),
+                WprTriple(1.18, 1.33, 1.52),
+                WprTriple(1.15, 1.30, 1.50),
+                WprTriple(1.12, 1.27, 1.45)
+            )
+        ),
+        ClubChart(
+            "Grizzly 7", listOf(
+                WprTriple(0.96, 1.13, 1.36),
+                WprTriple(0.94, 1.10, 1.32),
+                WprTriple(0.92, 1.08, 1.30),
+                WprTriple(0.90, 1.06, 1.27),
+                WprTriple(0.88, 1.03, 1.24)
+            )
+        ),
+        ClubChart(
+            "Hornet 7", listOf(
+                WprTriple(1.10, 1.46, 2.16),
+                WprTriple(1.07, 1.42, 2.10),
+                WprTriple(1.05, 1.39, 2.06),
+                WprTriple(1.03, 1.37, 2.02),
+                WprTriple(1.00, 1.33, 1.96)
+            )
+        ),
+        ClubChart(
+            "Thorn 6", listOf(
+                WprTriple(1.98, 2.63, 3.92),
+                WprTriple(1.92, 2.56, 3.81),
+                WprTriple(1.89, 2.51, 3.73),
+                WprTriple(1.85, 2.46, 3.66),
+                WprTriple(1.80, 2.39, 3.56)
+            )
+        ),
+        ClubChart(
+            "EB 4", listOf(
+                WprTriple(1.49, 2.97, 5.94),
+                WprTriple(1.44, 2.89, 5.77),
+                WprTriple(1.42, 2.83, 5.66),
+                WprTriple(1.39, 2.78, 5.56),
+                WprTriple(1.35, 2.70, 5.40)
+            )
+        ),
+        ClubChart(
+            "Razor 7", listOf(
+                WprTriple(1.62, 3.24, 6.47),
+                WprTriple(1.57, 3.14, 6.28),
+                WprTriple(1.54, 3.08, 6.16),
+                WprTriple(1.51, 3.02, 6.05),
+                WprTriple(1.47, 2.94, 5.88)
+            )
+        ),
+        ClubChart(
+            "Malibu 7", listOf(
+                WprTriple(1.37, 2.73, 5.47),
+                WprTriple(1.33, 2.66, 5.31),
+                WprTriple(1.30, 2.60, 5.21),
+                WprTriple(1.28, 2.56, 5.11),
+                WprTriple(1.24, 2.49, 4.97)
+            )
+        )
     )
-    private var clubTypeIndex = 0
+    private var clubIndex = 0
 
     private val gridColors = listOf(
         Color.argb(200, 30, 120, 255),  // Notebook Blue
@@ -57,6 +146,7 @@ class OverlayService : Service() {
     )
     private val gridColorNames = listOf("Blue", "Cyan", "Green", "White", "Red")
     private var colorIndex = 0
+    private var isRightSide = false
 
     override fun onCreate() {
         super.onCreate()
@@ -114,21 +204,21 @@ class OverlayService : Service() {
             val h = height.toFloat()
             val cx = w / 2f
 
-            // 1. Main center vertical line (from top sky area down past the ball)
-            canvas.drawLine(cx, h * 0.24f, cx, h * 0.78f, thinPaint)
+            // Center vertical line
+            canvas.drawLine(cx, h * 0.16f, cx, h * 0.84f, thinPaint)
 
-            // 2. Upper horizontal crosshair line (for ring pull alignment)
-            val upperY = h * 0.39f
-            canvas.drawLine(cx - w * 0.26f, upperY, cx + w * 0.26f, upperY, thinPaint)
+            // Upper horizontal crosshair (bullseye line)
+            val upperY = h * 0.345f
+            canvas.drawLine(cx - w * 0.25f, upperY, cx + w * 0.25f, upperY, thinPaint)
 
-            // 3. Bold lower horizontal baseline (just above the ball / pullback line)
-            val lowerY = h * 0.50f
+            // Bold lower horizontal baseline
+            val lowerY = h * 0.485f
             canvas.drawLine(cx - w * 0.28f, lowerY, cx + w * 0.28f, lowerY, thickPaint)
 
-            // 4. Curl guide vertical bars across the lower portion of the screen (center + 4 each side)
-            val curlTop = h * 0.62f
-            val curlBottom = h * 0.78f
-            val step = w * 0.115f
+            // 9 curl guide vertical bars above TAKE SHOT bar
+            val curlTop = h * 0.66f
+            val curlBottom = h * 0.82f
+            val step = w * 0.11f
             for (i in -4..4) {
                 val x = cx + i * step
                 val paint = if (i == 0) thickPaint else thinPaint
@@ -152,8 +242,10 @@ class OverlayService : Service() {
     }
 
     private fun addSidebarOverlay() {
+        val screenW = resources.displayMetrics.widthPixels
+        val panelWidth = 270
         val params = WindowManager.LayoutParams(
-            270,
+            panelWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -161,12 +253,11 @@ class OverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 12
-            y = 520
+            y = (resources.displayMetrics.heightPixels * 0.37f).toInt()
         }
 
-        // Notebook-style dark green rounded panel
         val panelBg = GradientDrawable().apply {
-            setColor(Color.argb(230, 26, 78, 36))
+            setColor(Color.argb(235, 22, 74, 34))
             cornerRadius = 18f
             setStroke(2, Color.argb(180, 210, 235, 210))
         }
@@ -177,7 +268,6 @@ class OverlayService : Service() {
             setPadding(16, 12, 16, 12)
         }
 
-        // Drag handle header
         val dragHandle = TextView(this).apply {
             text = "⋮⋮  GC CALC"
             setTextColor(Color.argb(220, 220, 255, 220))
@@ -187,101 +277,69 @@ class OverlayService : Service() {
             setPadding(0, 2, 0, 8)
         }
 
-        // Elevation cycle button
         val elevBtn = makePillButton("Elev: 0%")
+        val ballBtn = makePillButton("Ball: P0")
+        val clubBtn = makePillButton(myClubs[0].name)
 
-        // Club type cycle button
-        val clubBtn = makePillButton(clubTypes[0].label)
+        val windLabel = TextView(this).apply {
+            text = "WIND MPH:"
+            setTextColor(Color.argb(200, 210, 235, 210))
+            textSize = 9f
+            gravity = Gravity.CENTER
+            setPadding(0, 6, 0, 2)
+        }
 
-        // Live Wind Input
         val windInput = EditText(this).apply {
-            hint = "Wind"
-            setText("4.0")
-            setHintTextColor(Color.argb(180, 210, 230, 210))
+            hint = "0.0"
+            setHintTextColor(Color.argb(160, 210, 230, 210))
             setTextColor(Color.WHITE)
-            textSize = 17f
+            textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = null
-            setPadding(0, 6, 0, 2)
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        }
-
-        // Max / Mid / Min readouts
-        val maxRow = makeRingRow("Max")
-        val midRow = makeRingRow("Mid")
-        val minRow = makeRingRow("Min")
-
-        // Expandable settings container (••• menu)
-        val settingsPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(0, 8, 0, 4)
-        }
-
-        val wprLabel = TextView(this).apply {
-            text = "Max WPR:"
-            setTextColor(Color.argb(220, 220, 240, 220))
-            textSize = 11f
-            gravity = Gravity.CENTER
-        }
-
-        val wprInput = EditText(this).apply {
-            hint = "e.g. 2.0"
-            setText("2.0")
-            setHintTextColor(Color.LTGRAY)
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                setColor(Color.argb(120, 0, 0, 0))
+                setColor(Color.argb(135, 0, 0, 0))
                 cornerRadius = 10f
             }
             setPadding(8, 6, 8, 6)
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         }
 
+        val maxRow = makeRingRow("Max")
+        val midRow = makeRingRow("Mid")
+        val minRow = makeRingRow("Min")
+
+        val settingsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, 8, 0, 4)
+        }
+
         val toggleGridBtn = makePillButton("Grid: ON")
         val colorBtn = makePillButton("Color: Blue")
+        val sideBtn = makePillButton("Side: Left")
 
-        settingsPanel.addView(wprLabel)
-        settingsPanel.addView(wprInput)
-        settingsPanel.addView(spacer(6))
         settingsPanel.addView(toggleGridBtn)
         settingsPanel.addView(spacer(6))
         settingsPanel.addView(colorBtn)
+        settingsPanel.addView(spacer(6))
+        settingsPanel.addView(sideBtn)
 
-        // Live recalculation helper
         fun updateRings() {
             val wind = windInput.text.toString().toDoubleOrNull() ?: 0.0
-            val wpr = wprInput.text.toString().toDoubleOrNull() ?: 0.0
             val elev = elevations[elevIndex]
-            val club = clubTypes[clubTypeIndex]
-
-            if (wpr <= 0.0) {
-                maxRow.second.text = "--"
-                midRow.second.text = "--"
-                minRow.second.text = "--"
-                return
-            }
-
+            val triple = myClubs[clubIndex].byPower[powerIndex]
             val effWind = wind * (1.0 + elev / 100.0)
-            val maxRings = effWind / wpr
-            val midRings = maxRings * club.midRatio
-            val minRings = maxRings * club.minRatio
 
-            maxRow.second.text = String.format(Locale.US, "%.1f", maxRings)
-            midRow.second.text = String.format(Locale.US, "%.1f", midRings)
-            minRow.second.text = String.format(Locale.US, "%.1f", minRings)
+            maxRow.second.text = String.format(Locale.US, "%.1f", effWind / triple.max)
+            midRow.second.text = String.format(Locale.US, "%.1f", effWind / triple.mid)
+            minRow.second.text = String.format(Locale.US, "%.1f", effWind / triple.min)
         }
 
-        val liveWatcher = object : TextWatcher {
+        windInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) = updateRings()
-        }
-        windInput.addTextChangedListener(liveWatcher)
-        wprInput.addTextChangedListener(liveWatcher)
+        })
 
         elevBtn.setOnClickListener {
             elevIndex = (elevIndex + 1) % elevations.size
@@ -290,9 +348,15 @@ class OverlayService : Service() {
             updateRings()
         }
 
+        ballBtn.setOnClickListener {
+            powerIndex = (powerIndex + 1) % ballPowers.size
+            ballBtn.text = "Ball: ${ballPowers[powerIndex]}"
+            updateRings()
+        }
+
         clubBtn.setOnClickListener {
-            clubTypeIndex = (clubTypeIndex + 1) % clubTypes.size
-            clubBtn.text = clubTypes[clubTypeIndex].label
+            clubIndex = (clubIndex + 1) % myClubs.size
+            clubBtn.text = myClubs[clubIndex].name
             updateRings()
         }
 
@@ -312,7 +376,13 @@ class OverlayService : Service() {
             colorBtn.text = "Color: ${gridColorNames[colorIndex]}"
         }
 
-        // ••• Toggle Button
+        sideBtn.setOnClickListener {
+            isRightSide = !isRightSide
+            params.x = if (isRightSide) screenW - panelWidth - 12 else 12
+            sideBtn.text = if (isRightSide) "Side: Right" else "Side: Left"
+            windowManager.updateViewLayout(calcPanel, params)
+        }
+
         val moreBtn = TextView(this).apply {
             text = "•••"
             setTextColor(Color.WHITE)
@@ -326,7 +396,6 @@ class OverlayService : Service() {
             }
         }
 
-        // Dragging support on the header handle
         var initialX = 0
         var initialY = 0
         var initialTouchX = 0f
@@ -350,12 +419,15 @@ class OverlayService : Service() {
             }
         }
 
-        // Assemble sidebar
         calcPanel.addView(dragHandle)
         calcPanel.addView(elevBtn)
-        calcPanel.addView(spacer(6))
+        calcPanel.addView(spacer(5))
+        calcPanel.addView(ballBtn)
+        calcPanel.addView(spacer(5))
         calcPanel.addView(clubBtn)
+        calcPanel.addView(windLabel)
         calcPanel.addView(windInput)
+        calcPanel.addView(spacer(4))
         calcPanel.addView(maxRow.first)
         calcPanel.addView(midRow.first)
         calcPanel.addView(minRow.first)
